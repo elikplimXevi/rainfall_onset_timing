@@ -1,0 +1,166 @@
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+from shapely.geometry import Point
+import matplotlib.colors as colors
+from scipy.interpolate import griddata
+
+# Process station data functions
+def compute_CWD(wet_series):
+    max_run = 0
+    current_run = 0
+    for x in wet_series:
+        if x:
+            current_run += 1
+            if current_run > max_run:
+                max_run = current_run
+        else:
+            current_run = 0
+    return max_run
+
+def compute_annual_metrics(df, start_year=1981, end_year=2022):
+    df['time'] = pd.to_datetime(df['time'])
+    df = df.sort_values('time')
+    df = df[(df['time'].dt.year >= start_year) & (df['time'].dt.year <= end_year)]
+    r95_threshold = df['precip'].quantile(0.95)
+    
+    results = []
+    for year, group in df.groupby(df['time'].dt.year):
+        group = group.sort_values('time')
+        wet = group['precip'] > 1
+        cwd = compute_CWD(wet.tolist())
+        r10 = (group['precip'] > 10).sum()
+        r95p = group.loc[group['precip'] > r95_threshold, 'precip'].sum()
+        rx5 = group['precip'].rolling(window=5).sum().max()
+        results.append({
+            'year': year,
+            'CWD': cwd,
+            'R10mm': r10,
+            'R95p': r95p,
+            'Rx5day': rx5
+        })
+    return pd.DataFrame(results)
+
+# Station coordinates and files
+station_coords = {
+    'Kade': (-0.9000, 6.1000),
+    'Adiembra': (-1.6167, 6.0833),
+    'Akim Oda': (-0.9833, 5.9333),
+    'Assin': (-1.2833, 5.7000),
+    'Offinso': (-1.6833, 6.9167),
+    'Owabi': (-1.6833, 6.7500),
+    'Mfensi': (-1.7167, 6.6833),
+    'Bunso': (-0.4667, 6.2833),
+    'Sekyere Heman': (-1.6667, 6.9333),
+    'Dunkwa': (-1.7833, 5.9500),
+    'Twifo': (-1.5500, 5.5167),
+    'Daboasi': (-1.6167, 5.3667)
+}
+
+station_files = [
+    "Kade -chirps.csv", "Adiembra-chirps.csv", "Akim Oda-chirps.csv", 
+    "Assin-Praso-chirps.csv", "Offinso-chirps.csv", "Owabi-chirps.csv", 
+    "Mfensi-chirps.csv", "Bunso-chirps.csv", "Sekyere Heman-chirps.csv", 
+    "Dunkwa-chirps.csv", "Twifo-Praso-chirps.csv", "Daboasi-chirps.csv"
+]
+
+# Process station data
+station_extremes = []
+for file in station_files:
+    try:
+        df_station = pd.read_csv(file)
+        station_name = file.split('-')[0].strip()
+        annual_metrics = compute_annual_metrics(df_station)
+        agg_metrics = annual_metrics[['CWD', 'R10mm', 'R95p', 'Rx5day']].mean().to_dict()
+        agg_metrics['station'] = station_name
+        
+        if station_name in station_coords:
+            lon, lat = station_coords[station_name]
+            agg_metrics['geometry'] = Point(lon, lat)
+        
+        station_extremes.append(agg_metrics)
+    except Exception as e:
+        print("Error processing file:", file, "\
+", str(e))
+
+# Create GeoDataFrame for stations
+gdf_stations = gpd.GeoDataFrame(station_extremes)
+gdf_stations.set_crs(epsg=4326, inplace=True)
+
+# Load watershed boundary
+gdf_watershed = gpd.read_file("Pra_Catchment.shp")
+
+# Convert stations to watershed CRS if needed
+if gdf_watershed.crs != gdf_stations.crs:
+    gdf_stations = gdf_stations.to_crs(gdf_watershed.crs)
+
+# Setup figure
+fig, axs = plt.subplots(2, 2, figsize=(20, 20))
+extreme_indices = ['CWD', 'R10mm', 'R95p', 'Rx5day']
+titles = ['Consecutive Wet Days', 'Number of Days with Rain > 10mm',
+          'Total Rainfall on Extreme Days (mm)', 'Maximum 5-day Rainfall (mm)']
+
+for idx, (ax, extreme, title) in enumerate(zip(axs.flat, extreme_indices, titles)):
+    # Plot watershed with clear boundary
+    gdf_watershed.plot(ax=ax, facecolor='none', edgecolor='black', linewidth=2)
+    
+    # Get bounds for interpolation
+    bounds = gdf_watershed.total_bounds
+    x_min, y_min, x_max, y_max = bounds
+    
+    # Create interpolation grid
+    grid_x, grid_y = np.mgrid[x_min:x_max:100j, y_min:y_max:100j]
+    
+    # Get points and values for interpolation
+    points = np.array([(geom.x, geom.y) for geom in gdf_stations.geometry])
+    values = gdf_stations[extreme].values
+    
+    # Interpolate
+    grid_z = griddata(points, values, (grid_x, grid_y), method='cubic')
+    
+    # Create mask for points inside watershed
+    polygon = gdf_watershed.geometry.iloc[0]
+    grid_points = [Point(x, y) for x, y in zip(grid_x.flatten(), grid_y.flatten())]
+    mask = np.array([polygon.contains(point) for point in grid_points]).reshape(grid_x.shape)
+    grid_z[~mask] = np.nan
+    
+    # Plot interpolated surface
+    contour = ax.contourf(grid_x, grid_y, grid_z, levels=15,
+                         cmap='RdYlBu_r', extend='both')
+    
+    # Plot stations with black edge
+    scatter = ax.scatter(gdf_stations.geometry.x, gdf_stations.geometry.y,
+                        c=gdf_stations[extreme], cmap='RdYlBu_r',
+                        s=200, edgecolor='black', linewidth=1)
+    
+    # Add station labels
+    for _, row in gdf_stations.iterrows():
+        ax.annotate(row['station'],
+                   xy=(row.geometry.x, row.geometry.y),
+                   xytext=(5, 5),
+                   textcoords="offset points",
+                   fontsize=10,
+                   bbox=dict(facecolor='white', edgecolor='black', alpha=0.7))
+    
+    # Add colorbar
+    cbar = plt.colorbar(contour, ax=ax, extend='both')
+    cbar.set_label(title, fontsize=12)
+    
+    # Set title and remove axes
+    ax.set_title(title, fontsize=16, pad=20)
+    ax.axis('off')
+    
+    # Add north arrow
+    ax.text(0.95, 0.95, '↑N', transform=ax.transAxes,
+            fontsize=14, ha='center', va='center',
+            bbox=dict(facecolor='white', edgecolor='black', alpha=0.7))
+
+plt.suptitle("Spatial Distribution of Extreme Rainfall Indices\
+Pra River Basin (1981-2022)",
+             fontsize=20, y=0.95)
+plt.tight_layout(rect=[0, 0, 1, 0.93])
+
+# Save with high resolution
+plt.savefig("Extreme_Indices_Spatial_Distribution_Final.png", dpi=300, bbox_inches='tight')
+plt.show()

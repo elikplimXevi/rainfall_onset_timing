@@ -1,0 +1,87 @@
+# Updated plot: pointed colorbar ends, legend for markers, extra space after 1.0 on y-axis
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import Normalize
+import matplotlib.cm as cm
+from matplotlib.lines import Line2D
+
+# Load data and compute as before
+rain = pd.read_csv('Bunso.csv', parse_dates=['Date'], dayfirst=True).dropna(subset=['Date']).set_index('Date')
+THR, DRY, LOOK = 20, 5, 10
+
+def onset(series):
+    r = series.values
+    d = series.index
+    roll3 = pd.Series(r).rolling(3).sum().values
+    for i in range(2, len(r)):
+        if roll3[i] >= THR:
+            seg = r[i+1:i+1+LOOK]
+            dry = 0
+            long_break = False
+            for v in seg:
+                dry = dry+1 if v < 1 else 0
+                if dry >= DRY:
+                    long_break = True
+                    break
+            if not long_break:
+                return d[i]
+    return np.nan
+
+curves, recs = {}, []
+for yr in sorted(rain.index.year.unique()):
+    ser = rain.loc[str(yr), 'Rainfall_mm']
+    if ser.empty:
+        continue
+    total = ser.sum()
+    on = onset(ser)
+    doy = ser.index.dayofyear.values
+    norm_cum = ser.cumsum().values / total if total > 0 else np.zeros_like(ser)
+    curves[yr] = (doy, norm_cum)
+    com_doy = (doy * ser.values).sum() / total if total > 0 else np.nan
+    com_dt = pd.Timestamp(year=yr, month=1, day=1) + pd.Timedelta(days=int(round(com_doy)) - 1) if total > 0 else np.nan
+    recs.append({'Year': yr, 'Annual_mm': total, 'Onset': on, 'CoM': com_dt})
+
+summary = pd.DataFrame(recs)
+
+# Plot
+fig, ax = plt.subplots(figsize=(14,8))
+
+norm = Normalize(vmin=800, vmax=1400)
+cmap = cm.get_cmap('viridis')
+for _, row in summary.iterrows():
+    yr = row['Year']
+    x, y = curves[yr]
+    color = cmap(norm(np.clip(row['Annual_mm'], 800, 1400)))
+    ax.plot(x, y, color=color, linewidth=2)
+    if pd.notna(row['Onset']):
+        od = row['Onset'].dayofyear
+        oy = np.interp(od, x, y)
+        ax.scatter(od, oy, marker='v', color='red', s=120, edgecolor='black', zorder=3)
+    if pd.notna(row['CoM']):
+        cd = row['CoM'].dayofyear
+        cy = np.interp(cd, x, y)
+        ax.scatter(cd, cy, marker='^', color='black', s=120, edgecolor='black', zorder=3)
+
+# Colorbar with pointed ends
+sm = cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+cb = fig.colorbar(sm, ax=ax, pad=0.02, extend='both')
+cb.set_label('Total Annual Rainfall (mm)', fontsize=18)
+
+# Legend for markers
+legend_elems = [Line2D([0],[0], marker='v', color='w', markerfacecolor='red', markeredgecolor='black', markersize=12, label='Onset'),
+                Line2D([0],[0], marker='^', color='w', markerfacecolor='black', markeredgecolor='black', markersize=12, label='Center of Mass')]
+ax.legend(handles=legend_elems, fontsize=16, frameon=False, loc='upper left')
+
+# Styling
+ax.set_xlabel('Day of Year', fontsize=22)
+ax.set_ylabel('Normalized Cumulative Rainfall', fontsize=22)
+ax.tick_params(axis='both', labelsize=16)
+ax.set_ylim(0, 1.05)  # extra space above 1.0
+ax.set_title('Normalized Cumulative Rainfall by Year\
+Onset (▼) and Center of Mass (▲)', fontsize=24, pad=15)
+fig.tight_layout()
+plt.show()
+
+print(summary.head())

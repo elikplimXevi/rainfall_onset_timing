@@ -1,0 +1,50 @@
+# Generate 2x2 PDF plots for Offinso, Twifo-Praso, Owabi, Sekyere_Heman with correct column naming
+import pandas as pd, numpy as np, matplotlib.pyplot as plt
+from scipy import stats
+import warnings
+warnings.filterwarnings('ignore')
+
+stations_new = ['Offinso', 'Twifo-Praso', 'Owabi', 'Sekyere_Heman']
+windows = [1,5,15,20]
+window_labels=['1-day','5-day','15-day','20-day']
+colors=['#1f77b4','#2ca02c']
+labels=['Observed','SSP Historical']
+
+for station in stations_new:
+    obs_file = station + '.csv' if station not in ['Twifo-Praso'] else 'Twifo-Praso.csv'
+    hist_file = station + '_hist.csv'
+    try:
+        obs_df = pd.read_csv(obs_file)
+        obs_df['time'] = pd.to_datetime(obs_df['Date'], errors='coerce')
+        obs_df = obs_df.dropna(subset=['time'])
+        obs_df = obs_df[(obs_df['time']>='1981-01-01') & (obs_df['time']<='2014-12-31')].sort_values('time')
+        
+        hist_df = pd.read_csv(hist_file)
+        hist_df['time'] = pd.to_datetime(hist_df['Date'], errors='coerce')
+        hist_df = hist_df.dropna(subset=['time'])
+        hist_df = hist_df[(hist_df['time']>='1981-01-01') & (hist_df['time']<='2014-12-31')].sort_values('time')
+        
+        fig, axes = plt.subplots(2,2, figsize=(14,10))
+        axes=axes.flatten()
+        for ax,w,wl in zip(axes,windows,window_labels):
+            obs_roll = obs_df['Rainfall_mm'].rolling(window=w,min_periods=1).sum()
+            hist_roll = hist_df['Rainfall_mm'].rolling(window=w,min_periods=1).sum()
+            for data,color,lab in zip([obs_roll[obs_roll>0.1], hist_roll[hist_roll>0.1]], colors, labels):
+                if len(data)>30:
+                    kde=stats.gaussian_kde(data)
+                    xmax=min(np.quantile(data,0.98), 200)
+                    x=np.linspace(0.1,xmax,300)
+                    ax.plot(x,kde(x),color=color,lw=2.2,label=lab)
+            ax.set_title(wl,fontsize=13,fontweight='bold')
+            ax.set_xlabel('Rainfall Accumulation (mm)',fontsize=11)
+            ax.set_ylabel('Probability Density',fontsize=11)
+            ax.grid(alpha=0.4,linestyle=':')
+            ax.legend(fontsize=9)
+        fig.suptitle(station.replace('_',' ')+' - PDFs (Observed vs SSP Historical)',fontsize=16,fontweight='bold')
+        plt.tight_layout(rect=[0,0.03,1,0.95])
+        fname = station + '_pdfs_hist_2x2.png'
+        plt.savefig(fname,dpi=300,bbox_inches='tight')
+        plt.close(fig)
+        print('Saved', fname)
+    except Exception as e:
+        print('Problem', station, str(e))

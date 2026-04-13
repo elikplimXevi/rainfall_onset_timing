@@ -1,0 +1,79 @@
+# Regenerate plot with reduced gap between title and subplots, tying legend to title
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import Normalize
+import matplotlib.cm as cm
+from matplotlib.lines import Line2D
+
+stations_files={'Bunso':'Bunso.csv','Daboasi':'Daboasi-chirps.csv','Assin-Praso':'Assin-Praso.csv','Akim Oda':'Akim_Oda.csv'}
+THR,DRY,LOOK=20,5,10
+
+def onset(series):
+    r=series.values; d=series.index; roll3=pd.Series(r).rolling(3).sum().values
+    for i in range(2,len(r)):
+        if roll3[i]>=THR:
+            seg=r[i+1:i+1+LOOK]; dry=0; lb=False
+            for v in seg:
+                dry=dry+1 if v<1 else 0
+                if dry>=DRY: lb=True; break
+            if not lb: return d[i]
+    return np.nan
+
+norm=Normalize(vmin=800,vmax=1400); cmap=cm.get_cmap('viridis')
+fig,axes=plt.subplots(2,2,figsize=(18,14),sharex=True,sharey=True)
+axes=axes.flatten()
+
+for ax,(station,file) in zip(axes,stations_files.items()):
+    if 'chirps' in file:
+        df=pd.read_csv(file,parse_dates=['time']).rename(columns={'time':'Date','precip':'Rainfall_mm'})
+    else:
+        df=pd.read_csv(file,parse_dates=['Date'],dayfirst=True)
+        if 'Rainfall_mm' not in df.columns:
+            rc=[c for c in df.columns if c!='Date']
+            if rc: df=df.rename(columns={rc[0]:'Rainfall_mm'})
+    df=df.set_index('Date').dropna(subset=['Rainfall_mm'])
+    curves,recs={},[]
+    for yr in sorted(df.index.year.unique()):
+        ser=df.loc[str(yr),'Rainfall_mm']; tot=ser.sum();
+        if tot==0: continue
+        on=onset(ser); doy=ser.index.dayofyear.values; ncum=ser.cumsum().values/tot
+        curves[yr]=(doy,ncum); com_doy=(doy*ser.values).sum()/tot
+        com_dt=pd.Timestamp(year=yr,month=1,day=1)+pd.Timedelta(days=int(round(com_doy))-1)
+        recs.append({'Year':yr,'Annual_mm':tot,'Onset':on,'CoM':com_dt})
+    summary=pd.DataFrame(recs)
+    for _,row in summary.iterrows():
+        x,y=curves[row['Year']]; col=cmap(norm(np.clip(row['Annual_mm'],800,1400)))
+        ax.plot(x,y,color=col,linewidth=2)
+        if pd.notna(row['Onset']):
+            od=row['Onset'].dayofyear; ax.scatter(od,np.interp(od,x,y),marker='v',color='red',s=160,edgecolor='black',zorder=3)
+        if pd.notna(row['CoM']):
+            cd=row['CoM'].dayofyear; ax.scatter(cd,np.interp(cd,x,y),marker='^',color='black',s=160,edgecolor='black',zorder=3)
+    ax.set_title(station,fontsize=24,pad=6); ax.tick_params(axis='both',labelsize=16)
+
+for i,ax in enumerate(axes):
+    row,col=divmod(i,2);
+    if col!=0: ax.tick_params(labelleft=False)
+    if row!=1: ax.tick_params(labelbottom=False)
+
+fig.text(0.5,0.08,'Day of Year',ha='center',fontsize=20)
+fig.text(0.03,0.5,'Normalized Cumulative Rainfall',va='center',rotation='vertical',fontsize=20)
+
+# Colorbar horizontal bottom
+cbar_ax=fig.add_axes([0.2,0.03,0.6,0.02])
+sm=cm.ScalarMappable(norm=norm,cmap=cmap); sm.set_array([])
+cb=fig.colorbar(sm,cax=cbar_ax,orientation='horizontal',extend='both'); cb.set_label('Total Annual Rainfall (mm)',fontsize=20); cb.ax.tick_params(labelsize=16)
+
+legend=[Line2D([0],[0],marker='v',color='w',markerfacecolor='red',markeredgecolor='black',markersize=14,label='Onset'),Line2D([0],[0],marker='^',color='w',markerfacecolor='black',markeredgecolor='black',markersize=14,label='Center of Mass')]
+
+# Adjust top spacing smaller and anchor legend with title just above subplots
+fig.subplots_adjust(top=0.90)  # closer
+fig.suptitle('Normalized Cumulative Rainfall for some Selected Stations',fontsize=28,y=0.93)
+fig.legend(handles=legend,loc='upper center',ncol=2,fontsize=18,frameon=False,bbox_to_anchor=(0.5,0.91))
+
+fig.tight_layout(rect=[0.06,0.10,0.94,0.88])
+file_out='Four_Stations_Matrix_v5.png'
+fig.savefig(file_out,dpi=300)
+plt.show()
+
+print('Reduced-gap matrix plot saved as',file_out)

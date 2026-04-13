@@ -1,0 +1,122 @@
+# Import necessary libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import os
+from datetime import timedelta
+
+# List of station files
+station_files = [
+    "Kade -chirps.csv", "Adiembra-chirps.csv", "Akim Oda-chirps.csv", 
+    "Assin-Praso-chirps.csv", "Offinso-chirps.csv", "Owabi-chirps.csv", 
+    "Mfensi-chirps.csv", "Bunso-chirps.csv", "Sekyere Heman-chirps.csv", 
+    "Dunkwa-chirps.csv", "Twifo-Praso-chirps.csv", "Daboasi-chirps.csv"
+]
+
+# Define helper function for consecutive wet days (CWD)
+def compute_CWD(wet_series):
+    max_run = 0
+    current_run = 0
+    for x in wet_series:
+        if x:
+            current_run += 1
+            if current_run > max_run:
+                max_run = current_run
+        else:
+            current_run = 0
+    return max_run
+
+def compute_annual_metrics(df, start_year=1981, end_year=2022):
+    # Ensure that "time" is datetime and sort
+    df['time'] = pd.to_datetime(df['time'])
+    df = df.sort_values('time')
+    
+    # Restrict to years of interest
+    df = df[(df['time'].dt.year >= start_year) & (df['time'].dt.year <= end_year)]
+    
+    # Compute overall 95th percentile threshold for daily rainfall for this station
+    r95_threshold = df['precip'].quantile(0.95)
+    
+    results = []
+    
+    # Group by year
+    for year, group in df.groupby(df['time'].dt.year):
+        group = group.sort_values('time')
+        
+        # CWD - Maximum consecutive days with rainfall > 1 mm
+        wet = group['precip'] > 1
+        cwd = compute_CWD(wet.tolist())
+        
+        # R10mm - Count of days with rainfall > 10 mm
+        r10 = (group['precip'] > 10).sum()
+        
+        # R95p - Total rainfall on days with rainfall exceeding the station's 95th percentile threshold
+        r95p = group.loc[group['precip'] > r95_threshold, 'precip'].sum()
+        
+        # Rx5day - Maximum 5-day cumulative rainfall
+        rx5 = group['precip'].rolling(window=5).sum().max()
+        
+        results.append({
+            'year': year,
+            'CWD': cwd,
+            'R10mm': r10,
+            'R95p': r95p,
+            'Rx5day': rx5
+        })
+    
+    return pd.DataFrame(results)
+
+# Process each station file and generate 2x2 plots
+for file in station_files:
+    try:
+        # Read station data
+        df_station = pd.read_csv(file)
+        
+        # Compute annual metrics
+        annual_metrics = compute_annual_metrics(df_station)
+        
+        # Create 2x2 plot matrix
+        fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+        station_name = file.split('-')[0].strip()
+        fig.suptitle(station_name + " Station: Annual Rainfall Metrics (1981-2022)", fontsize=16)
+        
+        # Plot CWD
+        axes[0, 0].plot(annual_metrics['year'], annual_metrics['CWD'], marker='o', color='blue')
+        axes[0, 0].set_title("CWD (Consecutive Wet Days)")
+        axes[0, 0].set_xlabel("Year")
+        axes[0, 0].set_ylabel("Days")
+        axes[0, 0].grid(True, alpha=0.3)
+        
+        # Plot R10mm
+        axes[0, 1].plot(annual_metrics['year'], annual_metrics['R10mm'], marker='o', color='green')
+        axes[0, 1].set_title("R10mm (# days > 10 mm)")
+        axes[0, 1].set_xlabel("Year")
+        axes[0, 1].set_ylabel("Count")
+        axes[0, 1].grid(True, alpha=0.3)
+        
+        # Plot R95p
+        axes[1, 0].plot(annual_metrics['year'], annual_metrics['R95p'], marker='o', color='purple')
+        axes[1, 0].set_title("R95p (Total rainfall on extreme days)")
+        axes[1, 0].set_xlabel("Year")
+        axes[1, 0].set_ylabel("Rainfall (mm)")
+        axes[1, 0].grid(True, alpha=0.3)
+        
+        # Plot Rx5day
+        axes[1, 1].plot(annual_metrics['year'], annual_metrics['Rx5day'], marker='o', color='orange')
+        axes[1, 1].set_title("Rx5day (Max 5-day total)")
+        axes[1, 1].set_xlabel("Year")
+        axes[1, 1].set_ylabel("Rainfall (mm)")
+        axes[1, 1].grid(True, alpha=0.3)
+        
+        plt.tight_layout(rect=[0, 0, 1, 0.95])
+        
+        # Save the figure
+        output_filename = station_name.replace(' ', '_') + "_Rainfall_Metrics_2x2.png"
+        plt.savefig(output_filename, dpi=300, bbox_inches='tight')
+        plt.show()
+        
+        print(f"Processed {station_name} successfully")
+        
+    except Exception as e:
+        print(f"Error processing file: {file}\
+", str(e))

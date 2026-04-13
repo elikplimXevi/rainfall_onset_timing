@@ -1,0 +1,107 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import matplotlib.cm as cm
+from matplotlib.lines import Line2D
+
+# Function to calculate onset using WMO definition
+def calculate_wmo_onset(yearly_data):
+    precip = yearly_data['precip'].values
+    doy = yearly_data['doy'].values
+    n = len(precip)
+    for i in range(n - 12):  # 3 days for onset, next 10 days for dry spell check
+        # Check 3 consecutive days for >= 20mm total
+        if np.sum(precip[i:i+3]) >= 20:
+            # Check next 10 days for dry spell (5+ consecutive dry days <1mm)
+            next_10 = precip[i+3:i+13]
+            dry_count = 0
+            for val in next_10:
+                if val < 1:
+                    dry_count += 1
+                    if dry_count >= 5:
+                        break
+                else:
+                    dry_count = 0
+            if dry_count < 5:
+                return doy[i]
+    return np.nan
+
+# Define the four CHIRPS station files (daily data assumed)
+stations_files = {
+    'Adiembra': 'Adiembra-chirps.csv',
+    'Bunso': 'Bunso-chirps.csv',
+    'Mfensi': 'Mfensi-chirps.csv',
+    'Twifo-Praso': 'Twifo-Praso-chirps.csv'
+}
+
+# Set up the colormap for total annual precipitation
+cmap = cm.viridis
+norm = mcolors.Normalize(vmin=800, vmax=1400)
+
+# Create a 2x2 subplot
+fig, axes = plt.subplots(2, 2, figsize=(20, 16), sharex=True, sharey=True)
+axes = axes.flatten()
+
+for idx, (station, filename) in enumerate(stations_files.items()):
+    df = pd.read_csv(filename)
+    df['time'] = pd.to_datetime(df['time'])
+    df['doy'] = df['time'].dt.dayofyear
+    df['year'] = df['time'].dt.year
+    ax = axes[idx]
+    years = sorted(df['year'].unique())
+    for yr in years:
+        if yr < 1981 or yr > 2022:
+            continue
+        yearly_data = df[df['year'] == yr].sort_values('doy')
+        total_precip = yearly_data['precip'].sum()
+        if total_precip < 1:
+            continue
+        yearly_data = yearly_data.copy()
+        yearly_data['cum_precip'] = yearly_data['precip'].cumsum()
+        yearly_data['norm_cum'] = yearly_data['cum_precip'] / total_precip
+        # Onset (WMO): red downward triangle
+        onset_day = calculate_wmo_onset(yearly_data)
+        if not np.isnan(onset_day):
+            onset_cum = yearly_data[yearly_data['doy'] == onset_day]['norm_cum'].values[0]
+        else:
+            onset_cum = np.nan
+        # Center of Mass (50%): black upward triangle
+        com_idx = yearly_data[yearly_data['norm_cum'] >= 0.50].index
+        if len(com_idx) > 0:
+            com_row = yearly_data.loc[com_idx[0]]
+            com_day = com_row['doy']
+            com_cum = com_row['norm_cum']
+        else:
+            com_day, com_cum = np.nan, np.nan
+        color = cmap(norm(total_precip))
+        ax.plot(yearly_data['doy'], yearly_data['norm_cum'], color=color, lw=1.5, alpha=0.7)
+        if not np.isnan(onset_day):
+            ax.scatter(onset_day, onset_cum, color='red', marker='v', s=80, zorder=5)
+        if not np.isnan(com_day):
+            ax.scatter(com_day, com_cum, color='black', marker='^', s=80, zorder=5)
+    legend_elements = [
+        Line2D([0], [0], marker='v', color='w', markerfacecolor='red', markersize=10, label='Onset (WMO)'),
+        Line2D([0], [0], marker='^', color='w', markerfacecolor='black', markersize=10, label='CoM (50%)')
+    ]
+    ax.legend(handles=legend_elements, loc='upper left', fontsize=12, frameon=True)
+    ax.set_title(station, fontsize=18, fontweight='bold', pad=15)
+    ax.set_xlabel('Day of Year', fontsize=16)
+    if idx % 2 == 0:
+        ax.set_ylabel('Normalized Cumulative Precipitation', fontsize=16)
+    ax.set_xlim(1, 366)
+    ax.set_ylim(0, 1.05)
+    ax.grid(True, linestyle='--', alpha=0.5)
+    ax.tick_params(axis='both', labelsize=14)
+
+plt.suptitle('Cumulative Rainfall Trends (1981-2022) for Some Selected Stations', fontsize=20, fontweight='bold', y=0.98)
+plt.tight_layout(rect=[0, 0.03, 1, 0.95])
+sm = cm.ScalarMappable(cmap=cmap, norm=norm)
+sm.set_array([])
+cbar = plt.colorbar(sm, ax=axes, orientation='vertical', fraction=0.04, pad=0.04, extend='both')
+cbar.set_label('Total Annual Precipitation (mm/year)', fontsize=16, fontweight='bold')
+cbar.ax.tick_params(labelsize=14)
+plt.savefig('updated_cum_rainfall_trends_v2.png', dpi=300, bbox_inches='tight', facecolor='white')
+plt.show()
+
+print('2x2 matrix plot generated and saved as updated_cum_rainfall_trends_v2.png')

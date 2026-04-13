@@ -1,0 +1,42 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import gaussian_kde
+
+# Load daily rainfall data for a selected station (e.g., 'Kade')
+df = pd.read_csv('Kade -chirps.csv')
+df['time'] = pd.to_datetime(df['time'])
+
+# Show the head of the data
+df_head = df.head()
+print(df_head)
+
+# Aggregate rainfall for different periods
+def aggregate_rainfall(series, window):
+    return series.rolling(window=window).sum().dropna()
+
+agg_periods = [1, 5, 15, 20]
+agg_data = {}
+for period in agg_periods:
+    agg_data[period] = aggregate_rainfall(df['precip'], period)
+
+# Prepare 2x2 matrix plot
+fig, axs = plt.subplots(2, 2, figsize=(16, 12))
+period_titles = ['1-day', '5-day', '15-day', '20-day']
+
+for ax, period, title in zip(axs.flat, agg_periods, period_titles):
+    data = agg_data[period]
+    # Compute PDF using Gaussian KDE
+    kde = gaussian_kde(data)
+    x_grid = np.linspace(data.min(), data.max(), 200)
+    pdf = kde(x_grid)
+    ax.plot(x_grid, pdf, label='PDF')
+    ax.set_xlabel('Rainfall (mm)')
+    ax.set_ylabel('PDF')
+    ax.set_title(title + ' Aggregation')
+    ax.grid(True)
+
+plt.suptitle('Probability Density Functions of Aggregated Rainfall (Kade Station)', fontsize=18)
+plt.tight_layout(rect=[0, 0, 1, 0.96])
+plt.savefig('Kade_PDFs_2x2.png', dpi=300, bbox_inches='tight')
+plt.show()

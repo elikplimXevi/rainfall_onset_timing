@@ -1,0 +1,49 @@
+# Overlay major El Ni\u00f1o / La Ni\u00f1a years on the 2\u00d72 onset DOY plots
+import pandas as pd, matplotlib.pyplot as plt, seaborn as sns, statsmodels.api as sm
+
+# ENSO years (strong / moderate) based on NOAA Oceanic Ni\u00f1o Index; customise as needed
+elnino_years=[1982,1983,1987,1991,1992,1997,1998,2002,2009,2015]
+lanina_years=[1988,1999,2000,2007,2008,2010,2011,2016,2020]
+
+summary_df=pd.read_csv('Station_Onset_CoM_Table.csv',parse_dates=['Onset'])
+summary_df['Onset_DOY']=summary_df['Onset'].dt.dayofyear
+
+plots=[(['Bunso','Daboasi','Assin-Praso','Akim Oda'],'Group1_Onset_ENSO.png','Onset Timing & ENSO \u2013 Forest Belt & Coast'),
+       (['Mfensi','Bunso','Sekyere Heman','Akim Oda'],'Group2_Onset_ENSO.png','Onset Timing & ENSO \u2013 Interior vs Forest')]
+
+sns.set_style('whitegrid')
+
+for stations,filename,title in plots:
+    fig,axes=plt.subplots(2,2,figsize=(18,14),sharey=True)
+    axes=axes.flatten()
+    for ax,st in zip(axes,stations):
+        df=summary_df[summary_df['Station']==st]
+        # Scatter annual onsets
+        ax.scatter(df['Year'],df['Onset_DOY'],s=70,color='black',alpha=0.7)
+        # LOWESS
+        low=sm.nonparametric.lowess(df['Onset_DOY'],df['Year'],frac=0.3)
+        ax.plot(low[:,0],low[:,1],color='blue',lw=3,label='LOESS' if st==stations[0] else None)
+        # ENSO shading
+        for yr in elnino_years:
+            ax.axvspan(yr-0.5,yr+0.5,color='red',alpha=0.15,label='El Ni\u00f1o' if (yr==elnino_years[0] and st==stations[0]) else None)
+        for yr in lanina_years:
+            ax.axvspan(yr-0.5,yr+0.5,color='skyblue',alpha=0.15,label='La Ni\u00f1a' if (yr==lanina_years[0] and st==stations[0]) else None)
+        ax.set_title(st,fontsize=22,pad=12)
+        ax.tick_params(axis='both',labelsize=14)
+        ax.set_xlim(df['Year'].min()-1,df['Year'].max()+1)
+        ax.set_ylim(40,200)
+    # manage ticks
+    for i,ax in enumerate(axes):
+        row,col=divmod(i,2)
+        if col!=0: ax.tick_params(labelleft=False)
+        if row!=1: ax.tick_params(labelbottom=False)
+    fig.text(0.5,0.05,'Year',ha='center',fontsize=24)
+    fig.text(0.04,0.5,'Onset Day of Year',va='center',rotation='vertical',fontsize=24)
+    # Legend
+    handles,labels=axes[0].get_legend_handles_labels()
+    fig.legend(handles,labels,loc='lower center',ncol=3,fontsize=16,frameon=False,bbox_to_anchor=(0.5,0.01))
+    fig.suptitle(title,fontsize=28,y=0.97)
+    fig.tight_layout(rect=[0.06,0.08,0.94,0.92])
+    fig.savefig(filename,dpi=300)
+    plt.show()
+    print('Saved',filename)

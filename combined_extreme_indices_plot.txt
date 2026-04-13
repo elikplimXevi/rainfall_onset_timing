@@ -1,0 +1,129 @@
+# Import necessary libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import os
+from datetime import timedelta
+
+# List of station files
+station_files = [
+    "Kade -chirps.csv", "Adiembra-chirps.csv", "Akim Oda-chirps.csv", 
+    "Assin-Praso-chirps.csv", "Offinso-chirps.csv", "Owabi-chirps.csv", 
+    "Mfensi-chirps.csv", "Bunso-chirps.csv", "Sekyere Heman-chirps.csv", 
+    "Dunkwa-chirps.csv", "Twifo-Praso-chirps.csv", "Daboasi-chirps.csv"
+]
+
+# Define a color palette with distinct colors for each station
+colors = [
+    '#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', 
+    '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
+    '#ff9896', '#c5b0d5'
+]
+
+# Define helper function for consecutive wet days (CWD)
+def compute_CWD(wet_series):
+    max_run = 0
+    current_run = 0
+    for x in wet_series:
+        if x:
+            current_run += 1
+            if current_run > max_run:
+                max_run = current_run
+        else:
+            current_run = 0
+    return max_run
+
+def compute_annual_metrics(df, start_year=1981, end_year=2022):
+    df['time'] = pd.to_datetime(df['time'])
+    df = df.sort_values('time')
+    df = df[(df['time'].dt.year >= start_year) & (df['time'].dt.year <= end_year)]
+    r95_threshold = df['precip'].quantile(0.95)
+    
+    results = []
+    for year, group in df.groupby(df['time'].dt.year):
+        group = group.sort_values('time')
+        wet = group['precip'] > 1
+        cwd = compute_CWD(wet.tolist())
+        r10 = (group['precip'] > 10).sum()
+        r95p = group.loc[group['precip'] > r95_threshold, 'precip'].sum()
+        rx5 = group['precip'].rolling(window=5).sum().max()
+        
+        results.append({
+            'year': year,
+            'CWD': cwd,
+            'R10mm': r10,
+            'R95p': r95p,
+            'Rx5day': rx5
+        })
+    
+    return pd.DataFrame(results)
+
+# Create figure with 2x2 subplots
+fig, axes = plt.subplots(2, 2, figsize=(15, 12))
+fig.suptitle('Combined Rainfall Extreme Indices for All Stations (1981-2022)', fontsize=16, y=0.95)
+
+# Process each station and plot
+for idx, (file, color) in enumerate(zip(station_files, colors)):
+    try:
+        # Read station data
+        df_station = pd.read_csv(file)
+        station_name = file.split('-')[0].strip()
+        
+        # Compute annual metrics
+        annual_metrics = compute_annual_metrics(df_station)
+        
+        # Plot in each subplot with the same color for the station
+        # CWD
+        axes[0, 0].plot(annual_metrics['year'], annual_metrics['CWD'], 
+                       color=color, label=station_name, alpha=0.7)
+        
+        # R10mm
+        axes[0, 1].plot(annual_metrics['year'], annual_metrics['R10mm'], 
+                       color=color, label=station_name, alpha=0.7)
+        
+        # R95p
+        axes[1, 0].plot(annual_metrics['year'], annual_metrics['R95p'], 
+                       color=color, label=station_name, alpha=0.7)
+        
+        # Rx5day
+        axes[1, 1].plot(annual_metrics['year'], annual_metrics['Rx5day'], 
+                       color=color, label=station_name, alpha=0.7)
+        
+    except Exception as e:
+        print(f"Error processing file: {file}\
+", str(e))
+
+# Customize each subplot
+axes[0, 0].set_title("CWD (Consecutive Wet Days)", pad=10)
+axes[0, 0].set_xlabel("Year")
+axes[0, 0].set_ylabel("Days")
+axes[0, 0].grid(True, alpha=0.3)
+
+axes[0, 1].set_title("R10mm (# days > 10 mm)", pad=10)
+axes[0, 1].set_xlabel("Year")
+axes[0, 1].set_ylabel("Count")
+axes[0, 1].grid(True, alpha=0.3)
+
+axes[1, 0].set_title("R95p (Total rainfall on extreme days)", pad=10)
+axes[1, 0].set_xlabel("Year")
+axes[1, 0].set_ylabel("Rainfall (mm)")
+axes[1, 0].grid(True, alpha=0.3)
+
+axes[1, 1].set_title("Rx5day (Max 5-day total)", pad=10)
+axes[1, 1].set_xlabel("Year")
+axes[1, 1].set_ylabel("Rainfall (mm)")
+axes[1, 1].grid(True, alpha=0.3)
+
+# Add legend outside the plots
+handles, labels = axes[1, 1].get_legend_handles_labels()
+fig.legend(handles, labels, loc='center right', bbox_to_anchor=(0.98, 0.5),
+          title='Stations', borderaxespad=0.5)
+
+# Adjust layout to make room for the legend
+plt.tight_layout(rect=[0, 0, 0.92, 0.95])
+
+# Save the figure
+plt.savefig('Combined_Rainfall_Metrics_2x2.png', dpi=300, bbox_inches='tight')
+plt.show()
+
+print("Combined plot has been generated and saved as 'Combined_Rainfall_Metrics_2x2.png'")

@@ -1,0 +1,89 @@
+# Load and process all stations with new CHIRPS data - handle data issues
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.stats import gaussian_kde
+import numpy as np
+
+stations = ['Daboasi', 'Sekyere_Heman', 'Twifo-Praso', 'Bunso', 'Adiembra',
+            'Mfensi', 'Assin-Praso', 'Akim_Oda', 'Dunkwa', 'Offinso', 'Owabi', 'Kade']
+
+def aggregate_rainfall(series, window):
+    return series.rolling(window=window).sum().dropna()
+
+for station in stations:
+    print('Processing', station)
+    
+    # Load new historical data
+    hist_file = station + '.csv'
+    df_hist = pd.read_csv(hist_file)
+    df_hist['Date'] = pd.to_datetime(df_hist['Date'], dayfirst=True, errors='coerce')
+    df_hist = df_hist.dropna(subset=['Date', 'Rainfall_mm'])
+    
+    # Load SSP data
+    df_126 = pd.read_csv(station + '_126.csv')
+    df_370 = pd.read_csv(station + '_370.csv')
+    df_126['Date'] = pd.to_datetime(df_126['Date'], dayfirst=True, errors='coerce')
+    df_370['Date'] = pd.to_datetime(df_370['Date'], dayfirst=True, errors='coerce')
+    df_126 = df_126.dropna(subset=['Date', 'Rainfall_mm'])
+    df_370 = df_370.dropna(subset=['Date', 'Rainfall_mm'])
+    
+    # Truncate SSP data to 2023-2064 (42 years)
+    ssp_start = pd.Timestamp('2023-01-01')
+    ssp_end = ssp_start + pd.Timedelta(days=int(42 * 365.25))
+    df_126_adj = df_126[(df_126['Date'] >= ssp_start) & (df_126['Date'] < ssp_end)].copy()
+    df_370_adj = df_370[(df_370['Date'] >= ssp_start) & (df_370['Date'] < ssp_end)].copy()
+    
+    # Check if we have sufficient data
+    if len(df_hist) < 100 or len(df_126_adj) < 100 or len(df_370_adj) < 100:
+        print('Insufficient data for', station, '- skipping')
+        continue
+    
+    # Aggregate rainfall for all periods
+    hist_agg = {}
+    ssp126_agg = {}
+    ssp370_agg = {}
+    
+    for period in [1, 5, 15, 20]:
+        hist_agg[period] = aggregate_rainfall(df_hist['Rainfall_mm'], period)
+        ssp126_agg[period] = aggregate_rainfall(df_126_adj['Rainfall_mm'], period)
+        ssp370_agg[period] = aggregate_rainfall(df_370_adj['Rainfall_mm'], period)
+    
+    # Create PDF plots
+    colors = ['blue', 'green', 'red']
+    labels = ['Historical', 'SSP 1.26', 'SSP 3.70']
+    agg_periods = [1, 5, 15, 20]
+    period_titles = ['1-day', '5-day', '15-day', '20-day']
+    
+    fig, axs = plt.subplots(2, 2, figsize=(18, 14))
+    
+    for ax, period, title in zip(axs.flat, agg_periods, period_titles):
+        data_hist = hist_agg[period]
+        data_126 = ssp126_agg[period]
+        data_370 = ssp370_agg[period]
+        
+        # Check if each dataset has sufficient data points for KDE
+        for data, color, label in zip([data_hist, data_126, data_370], colors, labels):
+            if len(data) > 10:  # Minimum threshold for KDE
+                kde = gaussian_kde(data)
+                x_grid = np.linspace(data.min(), data.max(), 300)
+                pdf = kde(x_grid)
+                ax.plot(x_grid, pdf, color=color, label=label, linewidth=2)
+        
+        ax.set_xlabel('Aggregated Rainfall (mm)', fontsize=12)
+        ax.set_ylabel('PDF', fontsize=12)
+        ax.set_title(title + ' Aggregation', fontsize=14)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=11)
+    
+    station_display = station.replace('_', ' ')
+    plt.suptitle('Comparison of PDFs for Aggregated Rainfall\
+' + station_display + ' Station: Historical vs. Future Scenarios', fontsize=18, y=0.98)
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    
+    filename = station + '_PDFs_NewCHIRPS.png'
+    plt.savefig(filename, dpi=300, bbox_inches='tight')
+    plt.show()
+    
+    print('Completed', station)
+
+print('All stations processed with new CHIRPS data!')
